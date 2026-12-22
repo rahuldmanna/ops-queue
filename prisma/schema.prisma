@@ -1,0 +1,29 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Agent {
+  id             String    @id
+  name           String
+  skills         String
+  capacityPoints Int
+  requests       Request[]
+}
+
+model Request {
+  id               String   @id
+  title            String
+  priority         Int
+  skill            String
+  effortPoints     Int
+  createdAt        DateTime
+  assignedAgentId  String?
+  assignedAgent    Agent?   @relation(fields: [assignedAgentId], references: [id])
+  unassignedReason String?
+}

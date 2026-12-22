@@ -21,3 +21,13 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# database
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# prisma generated client
+/src/generated/prisma/
+
