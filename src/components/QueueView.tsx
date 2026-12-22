@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Agent, Priority, QueueRequest, Skill } from "@/lib/assign";
+import CreateRequestForm from "@/components/CreateRequestForm";
+import type {
+  Agent,
+  Priority,
+  QueueRequest,
+  Skill,
+  UnassignedReason,
+} from "@/lib/assign";
+import type { RunAssignmentSummary } from "@/lib/run-assignment";
 
 type PriorityFilter = "all" | "1" | "2" | "3";
 type AssignmentFilter = "all" | "assigned" | "unassigned";
@@ -32,6 +40,18 @@ function formatEffort(points: number): string {
   return points === 1 ? "1 pt" : `${points} pts`;
 }
 
+function formatUnassignedReason(reason: UnassignedReason | null): string {
+  if (reason === "no_matching_skill") {
+    return "No matching skill";
+  }
+
+  if (reason === "no_capacity") {
+    return "No capacity";
+  }
+
+  return "Pending";
+}
+
 function getAssignmentDisplay(
   request: QueueRequest,
   agentNames: Map<string, string>
@@ -43,16 +63,9 @@ function getAssignmentDisplay(
     };
   }
 
-  if (request.unassignedReason === "no_matching_skill") {
+  if (request.unassignedReason !== null) {
     return {
-      label: "No matching skill",
-      className: "bg-orange-50 text-orange-800 ring-orange-200",
-    };
-  }
-
-  if (request.unassignedReason === "no_capacity") {
-    return {
-      label: "No capacity",
+      label: formatUnassignedReason(request.unassignedReason),
       className: "bg-orange-50 text-orange-800 ring-orange-200",
     };
   }
@@ -68,12 +81,19 @@ export default function QueueView() {
   const [requests, setRequests] = useState<QueueRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [runSummary, setRunSummary] = useState<RunAssignmentSummary | null>(
+    null
+  );
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>("all");
   const [assignmentFilter, setAssignmentFilter] =
     useState<AssignmentFilter>("all");
 
-  const loadQueue = useCallback(async () => {
-    setLoading(true);
+  const loadQueue = useCallback(async (showLoading = true) => {
+    if (showLoading) {
+      setLoading(true);
+    }
     setError(null);
 
     try {
@@ -98,9 +118,41 @@ export default function QueueView() {
         err instanceof Error ? err.message : "Failed to load queue data."
       );
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
   }, []);
+
+  const handleRunAssignment = useCallback(async () => {
+    setRunning(true);
+    setRunError(null);
+    setRunSummary(null);
+
+    try {
+      const response = await fetch("/api/assignments/run", { method: "POST" });
+      const data = (await response.json().catch(() => null)) as
+        | RunAssignmentSummary
+        | { error?: string }
+        | null;
+
+      if (!response.ok) {
+        const message =
+          data && "error" in data && data.error
+            ? data.error
+            : "Failed to run assignment.";
+        setRunError(message);
+        return;
+      }
+
+      setRunSummary(data as RunAssignmentSummary);
+      await loadQueue(false);
+    } catch {
+      setRunError("Network error while running assignment. Please try again.");
+    } finally {
+      setRunning(false);
+    }
+  }, [loadQueue]);
 
   useEffect(() => {
     void loadQueue();
@@ -132,16 +184,81 @@ export default function QueueView() {
   const hasActiveFilters =
     priorityFilter !== "all" || assignmentFilter !== "all";
 
+  const requestTitles = useMemo(
+    () => new Map(requests.map((req) => [req.id, req.title])),
+    [requests]
+  );
+
   return (
     <div className="space-y-6">
-      <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          Ops Queue
-        </h1>
-        <p className="text-sm text-slate-600">
-          Operational requests and their assignment status.
-        </p>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+            Ops Queue
+          </h1>
+          <p className="text-sm text-slate-600">
+            Operational requests and their assignment status.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleRunAssignment()}
+          disabled={running || loading}
+          className="w-full rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+        >
+          {running ? "Running…" : "Run assignment"}
+        </button>
       </header>
+
+      {runError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          <p className="font-medium">Assignment failed</p>
+          <p className="mt-0.5">{runError}</p>
+        </div>
+      )}
+
+      {runSummary && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <p className="font-medium">
+            Assigned {runSummary.assignedCount}{" "}
+            {runSummary.assignedCount === 1 ? "request" : "requests"} in this
+            run.
+          </p>
+          {runSummary.unassigned.length === 0 ? (
+            <p className="mt-1 text-emerald-800">All requests are assigned.</p>
+          ) : (
+            <div className="mt-2 space-y-1">
+              <p className="text-emerald-800">
+                {runSummary.unassigned.length}{" "}
+                {runSummary.unassigned.length === 1
+                  ? "request remains"
+                  : "requests remain"}{" "}
+                unassigned:
+              </p>
+              <ul className="list-disc space-y-0.5 pl-5 text-emerald-900">
+                {runSummary.unassigned.map((item) => (
+                  <li key={item.id}>
+                    <span className="font-medium">{item.id}</span>
+                    {requestTitles.get(item.id)
+                      ? ` (${requestTitles.get(item.id)})`
+                      : ""}
+                    : {formatUnassignedReason(item.reason)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      <CreateRequestForm onCreated={() => loadQueue(false)} />
 
       <section
         aria-label="Filters"
